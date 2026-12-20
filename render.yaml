@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: web-content-mcp
+    runtime: docker
+    plan: free
+    autoDeployTrigger: "off"
+    envVars:
+      - key: MCP_REQUIRE_AUTH
+        value: "1"
+      - key: AUTH0_ISSUER
+        sync: false
+      - key: AUTH0_CLIENT_ID
+        sync: false
+      - key: AUTH0_OWNER_SUB
+        sync: false
