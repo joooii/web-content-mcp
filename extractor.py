@@ -1,7 +1,9 @@
+from datetime import datetime, timedelta, timezone
 import hashlib
 import http.client
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -43,17 +45,45 @@ def image_url(img, base):
 
 
 
+def greeting_deadline(soup, page):
+    parsed = urlsplit(page)
+    if not (parsed.hostname or "").endswith(".greetinghr.com"):
+        return None
+    opening_id = parsed.path.rstrip("/").split("/")[-1]
+    script = soup.find("script", id="__NEXT_DATA__")
+    if not opening_id.isdecimal() or not script or not script.string:
+        return None
+    try:
+        queries = json.loads(script.string)["props"]["pageProps"]["dehydratedState"]["queries"]
+        for query in queries:
+            if query["queryKey"][:2] != ["career", "getOpeningById"]:
+                continue
+            info = query["state"]["data"]["data"]["openingsInfo"]
+            if str(info["openingId"]) != opening_id or not info.get("dueDate"):
+                continue
+            due = datetime.fromisoformat(info["dueDate"].replace("Z", "+00:00"))
+            if due.tzinfo is not None:
+                kst = due.astimezone(timezone(timedelta(hours=9)))
+                return f"지원 마감 (KST): {kst:%Y-%m-%d %H:%M} (원본 {info['dueDate']})"
+    except (KeyError, TypeError, ValueError, AttributeError, RecursionError, OverflowError):
+        pass
+    return None
+
+
 def document(html, page):
     segments, images = [], {}
 
     def parse(markup, origin, parent_base):
         soup = BeautifulSoup(markup, "html.parser")
         title = soup.title.get_text(strip=True) if soup.title else ""
+        deadline_note = greeting_deadline(soup, page) if origin == "html" else None
         base_tag = soup.select_one("base[href]")
         base = urljoin(parent_base, base_tag["href"]) if base_tag else parent_base
         for tag in soup.select("script, style, nav, footer, header, aside, head, template, noscript"):
             tag.decompose()
         root = soup.find("main") or soup.find("article") or soup.body or soup
+        if deadline_note:
+            segments.append(("metadata", public_label(page), deadline_note))
         lines = []
         frames = 0
 
@@ -93,8 +123,9 @@ def recognize(data, deadline):
         return ""
 
     if sys.platform == "linux":
-        from PIL import Image, UnidentifiedImageError
+        from PIL import Image, ImageOps, UnidentifiedImageError
 
+        layout = "6"
         languages = "kor+Hangul+eng"
         try:
             with Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP")) as image:
@@ -107,21 +138,28 @@ def recognize(data, deadline):
             # Large vertical posters exhaust the CPU budget with three models.
             # Keep the whole page, including its narrow bottom rows.
             if h >= 3 * w and w * h >= 10_000_000:
-                width = min(w, 1000)
+                width = min(w, 1400)
                 with Image.open(io.BytesIO(data)) as original:
                     gray = original.convert("L")
                 with gray:
                     resized = gray.resize((width, round(h * width / w)), Image.Resampling.LANCZOS)
                 with resized, io.BytesIO() as buffer:
-                    resized.save(buffer, format="PPM")
+                    sample = resized.resize((64, 64))
+                    mostly_dark = sum(sample.histogram()[:64]) > sample.width * sample.height * 0.75
+                    if mostly_dark:
+                        with ImageOps.invert(resized) as inverted:
+                            inverted.save(buffer, format="PPM")
+                    else:
+                        resized.save(buffer, format="PPM")
                     data = buffer.getvalue()
-                languages = "Hangul"
+                languages = "kor+eng"
+                layout = "3"
         except Image.DecompressionBombError:
             raise ValueError("pixel limit") from None
         except (OSError, SyntaxError, UnidentifiedImageError):
             raise ValueError("unsupported image") from None
         try:
-            run = subprocess.run(["tesseract", "stdin", "stdout", "-l", languages, "--psm", "6"],
+            run = subprocess.run(["tesseract", "stdin", "stdout", "-l", languages, "--psm", layout],
                                  input=data, capture_output=True, timeout=min(200, remaining(deadline)))
         except subprocess.TimeoutExpired:
             raise ValueError("OCR timeout") from None
@@ -139,6 +177,31 @@ def recognize(data, deadline):
     return run.stdout.decode().strip()[:12000]
 
 
+def cached_recognize(data, deadline):
+    directory = os.environ.get("EXTRACTOR_OCR_CACHE")
+    if not directory:
+        return recognize(data, deadline)
+    # The parent creates a private directory per server lifetime and runs one
+    # Linux worker at a time. Only cache successful OCR for identical bytes.
+    path = Path(directory) / hashlib.sha256(data).hexdigest()
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        pass
+    text = recognize(data, deadline)
+    if text:
+        try:
+            entries = sorted(path.parent.iterdir(), key=lambda entry: entry.stat().st_mtime)
+            for entry in entries[:max(0, len(entries) - 31)]:
+                entry.unlink()
+            pending = path.with_suffix(".tmp")
+            pending.write_text(text, encoding="utf-8")
+            pending.replace(path)
+        except OSError:
+            pass
+    return text
+
+
 def extract(url):
     deadline = time.monotonic() + (240 if sys.platform == "linux" else 24)
     data, page, charset = fetch(url, ("text/html",), 2_000_000, deadline)
@@ -151,7 +214,7 @@ def extract(url):
         try:
             data, final, _ = fetch(image, IMAGE_TYPES, 4_000_000, deadline)
             report["url"] = public_label(final)
-            text = recognize(data, deadline)
+            text = cached_recognize(data, deadline)
             report["status"] = "ok" if text else "no_text"
             if text:
                 recognized[image] = (report["url"], text)

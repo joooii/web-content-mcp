@@ -2,6 +2,8 @@ import gzip
 import io
 import json
 from pathlib import Path
+import os
+import tempfile
 import socket
 import struct
 import zlib
@@ -109,6 +111,31 @@ class ContentTests(unittest.TestCase):
         result = extractor.extract("https://host")
         self.assertEqual(result["content"], "시작\n\n이미지 본문\n\n지원 방법\n\n끝")
         ocr.assert_called_once()
+
+    def test_image_cache_uses_bytes_and_retries_failures(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+            os.environ, EXTRACTOR_OCR_CACHE=directory
+        ), patch.object(extractor, "recognize", side_effect=[ValueError("OCR timeout"), "채용", "변경"]) as run:
+            with self.assertRaisesRegex(ValueError, "OCR timeout"):
+                extractor.cached_recognize(b"a", 100)
+            self.assertEqual(extractor.cached_recognize(b"a", 100), "채용")
+            self.assertEqual(extractor.cached_recognize(b"a", 100), "채용")
+            self.assertEqual(extractor.cached_recognize(b"b", 100), "변경")
+            self.assertEqual(run.call_count, 3)
+
+    def test_greeting_due_date_uses_matching_opening_and_explicit_zone(self):
+        info = {"openingId": 42, "dueDate": "2026-12-22T14:59:59Z"}
+        query = {"queryKey": ["career", "getOpeningById"], "state": {"data": {"data": {"openingsInfo": info}}}}
+        def parts(number):
+            metadata = {"props": {"pageProps": {"dehydratedState": {"queries": [query]}}}}
+            html = f'<script id="__NEXT_DATA__">{json.dumps(metadata)}</script><main>14:59</main>'
+            return extractor.document(html, f"https://example.career.greetinghr.com/ko/o/{number}")[1]
+        result = parts(42)
+        self.assertIn("2026-12-22 23:59", result[0][2])
+        self.assertEqual(result[1][2], "14:59")
+        self.assertEqual(len(parts(43)), 1)
+        info["dueDate"] = "2026-12-22T14:59:59"
+        self.assertEqual(len(parts(42)), 1)
 
     def test_native_ocr(self):
         data = Path(__file__).with_name("ocr_sample.png").read_bytes()

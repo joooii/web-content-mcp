@@ -5,6 +5,7 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -13,6 +14,7 @@ from mcp.server.mcpserver import MCPServer
 from render_auth import auth_options
 
 mcp = MCPServer("Web Content Extractor", **auth_options())
+ocr_cache = tempfile.TemporaryDirectory(prefix="web-content-ocr-") if sys.platform == "linux" else None
 slots = threading.BoundedSemaphore(1 if sys.platform == "linux" else 2)
 
 
@@ -27,6 +29,7 @@ def run_worker(url):
         with subprocess.Popen(
             [sys.executable, Path(__file__).with_name("extractor.py")],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            env={**os.environ, "EXTRACTOR_OCR_CACHE": ocr_cache.name} if ocr_cache else None,
             text=True, encoding="utf-8", start_new_session=True,
         ) as worker:
             try:
