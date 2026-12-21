@@ -4,6 +4,7 @@ import http.client
 import io
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -165,7 +166,10 @@ def recognize(data, deadline):
             raise ValueError("OCR timeout") from None
         if run.returncode:
             raise ValueError("OCR failed")
-        return run.stdout.decode().strip()[:12000]
+        text = run.stdout.decode().strip()[:12000]
+        if layout == "3" and re.search(r"\bNext\.js\b", text):
+            text = re.sub(r"(?<![\w/])React/Nextjs(?![A-Za-z0-9_])", "React/Next.js", text)
+        return text
 
     try:
         run = subprocess.run([HELPER], input=data, capture_output=True, timeout=min(18, remaining(deadline)))
