@@ -91,7 +91,7 @@ def recognize(data, deadline):
                 w, h = image.size
                 if max(w, h) > 16000 or w*h > (20000000 if h >= 2*w else 12000000):
                     raise ValueError("pixel limit")
-                if image.n_frames != 1:
+                if getattr(image, "n_frames", 1) != 1:
                     raise ValueError("unsupported image")
                 image.verify()
         except Image.DecompressionBombError:

@@ -59,7 +59,8 @@ def fetch(url, types, limit, deadline):
     for hop in range(4):
         remaining(deadline)
         p, host, port, ip = target(url)
-        conn = http.client.HTTPConnection(host, port)
+        connection_type = http.client.HTTPSConnection if p.scheme == "https" else http.client.HTTPConnection
+        conn = connection_type(host, port)
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             conn.sock = sock
