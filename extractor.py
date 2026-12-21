@@ -95,6 +95,7 @@ def recognize(data, deadline):
     if sys.platform == "linux":
         from PIL import Image, UnidentifiedImageError
 
+        languages = "kor+Hangul+eng"
         try:
             with Image.open(io.BytesIO(data), formats=("JPEG", "PNG", "WEBP")) as image:
                 w, h = image.size
@@ -103,13 +104,25 @@ def recognize(data, deadline):
                 if getattr(image, "n_frames", 1) != 1:
                     raise ValueError("unsupported image")
                 image.verify()
+            # Large vertical posters exhaust the CPU budget with three models.
+            # Keep the whole page, including its narrow bottom rows.
+            if h >= 3 * w and w * h >= 10_000_000:
+                width = min(w, 1000)
+                with Image.open(io.BytesIO(data)) as original:
+                    gray = original.convert("L")
+                with gray:
+                    resized = gray.resize((width, round(h * width / w)), Image.Resampling.LANCZOS)
+                with resized, io.BytesIO() as buffer:
+                    resized.save(buffer, format="PPM")
+                    data = buffer.getvalue()
+                languages = "Hangul"
         except Image.DecompressionBombError:
             raise ValueError("pixel limit") from None
         except (OSError, SyntaxError, UnidentifiedImageError):
             raise ValueError("unsupported image") from None
         try:
-            run = subprocess.run(["tesseract", "stdin", "stdout", "-l", "kor+Hangul+eng", "--psm", "6"],
-                                 input=data, capture_output=True, timeout=min(50, remaining(deadline)))
+            run = subprocess.run(["tesseract", "stdin", "stdout", "-l", languages, "--psm", "6"],
+                                 input=data, capture_output=True, timeout=min(200, remaining(deadline)))
         except subprocess.TimeoutExpired:
             raise ValueError("OCR timeout") from None
         if run.returncode:
@@ -127,7 +140,7 @@ def recognize(data, deadline):
 
 
 def extract(url):
-    deadline = time.monotonic() + (60 if sys.platform == "linux" else 24)
+    deadline = time.monotonic() + (240 if sys.platform == "linux" else 24)
     data, page, charset = fetch(url, ("text/html",), 2_000_000, deadline)
     title, segments, images = document(data.decode(charset or "utf-8", "replace"), page)
     reports = []

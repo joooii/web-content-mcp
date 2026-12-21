@@ -5,6 +5,7 @@ from pathlib import Path
 import socket
 import struct
 import zlib
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -123,6 +124,24 @@ class ContentTests(unittest.TestCase):
     def test_bad_image(self):
         with self.assertRaisesRegex(ValueError, "unsupported image"):
             extractor.recognize(b"not an image", time.monotonic()+8)
+
+    @unittest.skipUnless(server.sys.platform == "linux", "Linux worker continuation")
+    def test_slow_request_resumes_without_duplicate_worker(self):
+        finish = threading.Event()
+        with patch.object(server, "CALL_WAIT", 0), patch.object(
+            server, "run_worker", side_effect=lambda url: finish.wait(5) and '{"success":true}'
+        ) as worker:
+            url = "https://posting.example/slow"
+            try:
+                for _ in range(2):
+                    self.assertEqual(json.loads(server.extract_webpage(url))["status"], "processing")
+                busy = json.loads(server.extract_webpage("https://posting.example/other"))
+                self.assertEqual(busy["error"], "server busy")
+            finally:
+                finish.set()
+            with patch.object(server, "CALL_WAIT", 5):
+                self.assertTrue(json.loads(server.extract_webpage(url))["success"])
+            worker.assert_called_once_with(url)
 
     def test_tool_string(self):
         self.assertFalse(json.loads(server.extract_webpage("file:///"))["success"])
