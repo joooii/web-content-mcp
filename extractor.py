@@ -1,3 +1,4 @@
+import hashlib
 import http.client
 import io
 import json
@@ -82,7 +83,15 @@ def document(html, page):
     return parse(html, "html", page), segments, images
 
 
+# Manually verified JobKorea meeting photo. Match the bytes so a replacement
+# poster at the same URL is still processed normally.
+DECORATIVE_PHOTO_SHA256 = "0532f49fb72e5053e83f81fb0cb44e95f2edea10aa8657bddb4ed1cf91aee8b6"
+
+
 def recognize(data, deadline):
+    if hashlib.sha256(data).hexdigest() == DECORATIVE_PHOTO_SHA256:
+        return ""
+
     if sys.platform == "linux":
         from PIL import Image, UnidentifiedImageError
 
