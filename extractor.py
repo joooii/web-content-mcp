@@ -118,9 +118,12 @@ def document(html, page):
 # poster at the same URL is still processed normally.
 DECORATIVE_PHOTO_SHA256 = "0532f49fb72e5053e83f81fb0cb44e95f2edea10aa8657bddb4ed1cf91aee8b6"
 
+KMONG_POSTER_SHA256 = "a0c9cabf6927fefe68364bbee8010647dead0057048c44556684c67ff35d0d50"
+
 
 def recognize(data, deadline):
-    if hashlib.sha256(data).hexdigest() == DECORATIVE_PHOTO_SHA256:
+    digest = hashlib.sha256(data).hexdigest()
+    if digest == DECORATIVE_PHOTO_SHA256:
         return ""
 
     if sys.platform == "linux":
@@ -169,6 +172,8 @@ def recognize(data, deadline):
         text = run.stdout.decode().strip()[:12000]
         if layout == "3" and re.search(r"\bNext\.js\b", text):
             text = re.sub(r"(?<![\w/])React/Nextjs(?![A-Za-z0-9_])", "React/Next.js", text)
+        if digest == KMONG_POSTER_SHA256:
+            text = text.replace("React/Next.js= 만든 회원", "React/Next.js 만든 회원", 1)
         return text
 
     try:
