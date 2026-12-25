@@ -1,41 +1,43 @@
 # Web Content Extractor
 
-기존 Python 3.10 가상환경에서 실행한다. MCP SDK 2.3.0의 streamable HTTP 서버와 두 도구 이름을 유지한다. 기존 터널 설정을 그대로 사용한다.
+채용공고 URL을 ChatGPT에 건네면 본문과 포스터 속 글자를 읽어 오는 MCP 서버입니다. 지원할 공고를 Notion에 모을 때마다 모집 요건과 마감일을 옮겨 적었고, 이미지 공고는 텍스트를 복사하기도 어려웠습니다. 이 작업을 줄이려고 AI를 활용해 서버를 개발하고, 실제 공고와 추출 결과를 직접 대조했습니다.
 
-    venv/bin/python -m pip install -r requirements.txt
-    clang -fobjc-arc -framework Foundation -framework Vision -framework ImageIO -framework CoreGraphics vision_ocr.m -o vision_ocr
-    venv/bin/python -m unittest -v
-    venv/bin/python server.py
+## 공고 한 건이 기록되는 과정
 
-Apple Silicon Mac, Xcode Command Line Tools, 한국어·영어 정확 모드를 지원하는 macOS Vision이 필요하다. EasyOCR은 PyTorch와 모델 가중치를 사용한다. 기존 Python 3.10 환경에 이 의존성을 추가하는 대신 로컬 Vision 실행 파일을 사용한다. 다른 Mac으로 옮길 때 위 명령으로 다시 빌드한다. OCR 실행이 제한된 환경에서는 이미지별 실패 사유를 확인한다.
+**ChatGPT → MCP 서버 → ChatGPT → Notion**
 
-## 응답
+1. ChatGPT가 공고 URL로 `extract_webpage(url)`을 호출합니다.
+2. 서버가 HTML 본문, 페이지에 포함된 프레임(`srcdoc`), 이미지 OCR 결과를 원문 순서대로 합칩니다. 중복된 줄을 걸러내고 텍스트 출처와 이미지별 처리 결과를 함께 반환합니다.
+3. ChatGPT가 결과에서 모집 요건과 마감일 등을 정리하고, 연결된 Notion 도구로 데이터베이스에 기록합니다.
 
-extract_webpage(url)은 JSON 문자열을 반환한다. 기존 success, url, title, content 필드를 유지한다. sources의 kind는 html, iframe_srcdoc, ocr 중 하나이며 start(포함), end(제외)는 Python 문자열 content 기준 문자 인덱스다. images에는 최종 이미지 주소(쿼리 제외), 발견 위치(origin), 상태(ok, no_text, skipped)가 있다. skipped에는 reason도 있다. HTML을 읽었으면 이미지 실패에도 success는 true다. 본문은 HTML, 인라인 프레임, OCR을 원문에 등장한 위치에서 합치며 최대 30,000자다.
+## 검증과 성과
 
-main, article, body 순으로 본문을 선택한다. srcdoc 프레임 최대 3개를 한 단계까지 읽고, 외부 프레임이나 자바스크립트를 실행하지 않는다. 본문 img의 lazy 속성, srcset 첫 후보, src에서 중복을 제거한다. 이미지 응답은 MIME 표기와 독립적으로 바이트 서명과 ImageIO 디코더에서 확인한다. 요청 경로와 쿼리는 기존 퍼센트 인코딩을 보존한다. OCR 줄은 공백과 대소문자를 정규화해 HTML과 일치하거나 이전 OCR에서 나온 줄을 생략한다. OCR은 단일 프레임 JPEG, PNG, WebP를 지원한다.
+6개 채용 사이트의 공고 10건에서 추출 결과를 원문과 비교하고 누락 항목과 오류를 확인했습니다. 대표 공고 3건에서는 공고 한 건을 정리하는 데 걸린 시간이 수동 평균 **77초**에서 MCP 활용 시 **53초**로 줄었습니다. 건당 약 24초, 약 30% 단축한 결과입니다.
 
-## 요청 한도
+## 실행
 
-페이지 2 MB, 이미지당 4 MB, 이미지 최대 4개, 가로·세로 각각 최대 16,000픽셀, 일반 이미지 1,200만 픽셀, 높이가 너비의 두 배 이상인 포스터는 2,000만 픽셀이다. 긴 이미지는 높이 2,000픽셀 단위로 100픽셀씩 겹쳐 읽는다. 이미지 크기는 디코딩 전 메타데이터로 검사한다. HTTP(S) 80/443만 허용한다. 각 요청과 리디렉션(최대 3회)에서 DNS 결과를 검사하고 공개 IPv4 주소로 소켓을 직접 연결한다. HTTPS는 원래 호스트로 인증서를 검증한다. 프록시와 쿠키를 사용하지 않는다. 비압축 응답을 요청하되 gzip·deflate 응답은 압축 전후 크기를 제한해 읽는다. HTTP 403 등은 그대로 처리한다. 추출 작업은 동시 2개이고 내부 예산 24초, 이미지 OCR당 18초, 작업 프로세스 그룹의 강제 종료 한도는 30초다. 전체 시간 초과 시 오류 JSON을 반환한다.
+Python · Beautiful Soup · MCP SDK 2.3.0(Streamable HTTP)을 사용합니다. OCR은 macOS에서 Apple Vision, Linux에서 Tesseract가 담당합니다. Render 배포본은 Docker로 실행합니다.
 
-잡코리아 공고 50426771은 최초 HTML의 srcdoc에 회사 소개·지원 서류·근무 조건이 있다. 대표 이미지 요청은 검증 시 HTTP 403이었다. 이 이미지의 내용이나 별도 포지션 화면의 상세 요건까지 추출했다고 간주하지 않는다.
+저장소 루트에서 Docker로 빌드하고 테스트한 뒤 서버를 시작합니다.
 
+```bash
+docker build -t web-content-mcp .
+docker run --rm --network none web-content-mcp python -m unittest -q
+docker run --rm -p 127.0.0.1:18000:8000 web-content-mcp
+```
 
-## Docker 및 무료 배포 검토
+로컬 MCP 클라이언트에서 `http://127.0.0.1:18000/mcp`에 연결합니다. 기본 로컬 실행은 인증 없이 동작합니다.
 
-서버 시작 명령은 하나이며 MCP 요청마다 제한된 수명의 Python 작업 프로세스를 실행한다. 별도 Python HTTP 서버는 필요하지 않다. macOS에서는 Vision, Linux 컨테이너에서는 Tesseract kor+Hangul+eng를 사용한다. Docker 버전은 이미지 형식·픽셀 수를 먼저 검사하고 한 번에 한 요청을 처리한다. 세로가 가로의 3배 이상인 1,000만 픽셀 이상의 이미지는 가로 최대 1,400픽셀로 축소한 뒤 어두운 배경을 보정하고 kor+eng 모델의 자동 레이아웃 모드로 전체 높이를 읽는다. Linux 서버는 성공한 이미지 OCR을 전용 임시 디렉터리에 최대 32개까지 보관한다. 매 호출에서 페이지와 이미지를 다시 받아 이미지 바이트가 같을 때만 텍스트를 재사용한다. Linux OCR 시간 제한은 이미지당 최대 200초다. 전체 작업 예산은 240초, 작업 프로세스 강제 종료 한도는 246초다. Linux에서 호출 후 25초가 지나도 진행 중이면 도구가 `processing`을 반환한다. 같은 URL로 다시 호출하면 기존 작업의 결과를 받는다. 작업과 미수령 결과는 서버 메모리에만 존재하며 재시작하면 사라진다.
+| 도구 | 동작 |
+|---|---|
+| `test_connection(url)` | 전달한 URL을 응답에 그대로 돌려줘 MCP 호출이 도달했는지 확인합니다. |
+| `extract_webpage(url)` | 제목, 본문, 출처, 이미지별 상태를 JSON 문자열로 반환합니다. 이 폴더의 서버는 한 번의 호출에서 추출 결과 또는 시간 초과 오류를 반환합니다. |
 
-프로젝트 폴더에서 다음 명령으로 빌드·테스트·실행한다.
+## 배포 상태와 한계
 
-    docker build -t web-content-mcp:local-tesseract .
-    docker run --rm --network none web-content-mcp:local-tesseract python -m unittest -q
-    docker run --rm --cpus=1 --memory=512m --memory-swap=512m -p 127.0.0.1:18000:8000 web-content-mcp:local-tesseract
+- [12월 23일 Render 배포 코드](https://github.com/joooii/web-content-mcp/tree/fa3f59e)는 긴 OCR 작업을 이어받을 수 있습니다. Linux에서 25초 안에 작업이 끝나지 않으면 `processing`을 반환하고 같은 URL로 다시 호출해 결과를 받습니다.
+- Render에서는 Auth0 액세스 토큰의 서명, 발급자, 대상, 만료, 앱과 사용자, `web:extract` 권한을 확인합니다. 2026년 12월 23일 배포는 성공했으나, 12월 25일 ChatGPT의 연결 테스트에서는 재인증이 필요하다는 오류가 반환돼 원격 추출을 확인할 수 없었습니다.
+- 서버는 최초 HTML과 인라인 프레임을 읽습니다. JavaScript 실행이나 외부 프레임 로딩이 필요한 내용은 빠질 수 있습니다. 잡코리아 공고 검증에서는 본문 일부를 읽었지만 대표 이미지가 HTTP 403을 반환해 해당 이미지의 모집 요건은 확인할 수 없었습니다.
+- 긴 포스터는 처리 시간이 길고 한영 혼합 용어는 오인식될 수 있습니다. 지원 자격과 마감일처럼 중요한 항목은 원문과 대조해야 합니다.
 
-로컬 MCP 주소는 http://127.0.0.1:18000/mcp 이다. 모델은 빌드할 때 내려받고 이미지 안에 보관한다. 실행 중에는 공고 페이지와 게시된 이미지를 읽을 때만 외부 연결이 필요하다. 맥북 종료 후 사용하려면 별도로 켜져 있는 호스트에서 컨테이너를 실행해야 한다.
-
-로컬 크몽 이미지 2,000 × 9,260 픽셀 한 장을 Vision으로 처리한 결과는 3.27초, 최대 RSS 약 223 MiB였다. Python 서버 및 다른 요청을 제외한 값이다. 소형 인스턴스에서 Linux OCR 동시 실행은 1개로 시작하고 서버 포함 최대 메모리와 절전 후 첫 MCP 호출의 성공 여부를 측정한다.
-
-현재 서버에는 호출자 인증이 없다. 공개 배포 전 MCP 진입점에 OAuth 토큰 검증(발급자·대상·만료·권한 확인)을 적용하고, 인증 전 요청은 추출기에 전달하지 않는다. 기존 공개 IPv4 연결 제한과 리디렉션별 검사를 유지하고 클라우드 내부망 및 메타데이터 접근을 네트워크에서도 차단한다.
-
-Render Free는 워크스페이스당 월 750 인스턴스 시간이며 미사용 15분 뒤 절전, 재시작에 약 1분이 걸린다. 월 0원 목표라면 결제 수단 없는 무료 워크스페이스에서 한도 초과 시 중단되는 조건을 확인한다. 대역폭과 빌드 시간도 한도가 있다. https://render.com/docs/free
+[상세 기술 명세와 macOS 실행법](docs/technical-spec.md) · [Render 및 Auth0 설정](RENDER.md)
