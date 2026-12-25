@@ -1,0 +1,9 @@
+*
+!requirements.txt
+!extractor.py
+!safe_fetch.py
+!server.py
+!test_extractor.py
+!ocr_sample.png
+!render_auth.py
+!test_render_auth.py

@@ -1,0 +1,6 @@
+venv/
+__pycache__/
+*.pyc
+.env
+get-pip.py
+/vision_ocr
