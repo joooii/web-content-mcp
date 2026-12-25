@@ -46,6 +46,13 @@ class RenderAuthTests(unittest.TestCase):
                     self.assertEqual(response.status_code, expected)
                     if expected == 200:
                         self.assertIn("result", response.json())
+            token = jwt.encode({**claims, "sub": "private-test-subject"}, private, algorithm="RS256")
+            with self.assertLogs("render_auth", level="WARNING") as logs:
+                response = client.post("/mcp", json=request,
+                                       headers={**headers, "Authorization": "Bearer "+token})
+            self.assertEqual(response.status_code, 401)
+            self.assertEqual([record.getMessage() for record in logs.records],
+                             ["mcp_auth rejected reason=owner"])
 
     def test_missing_hosted_config(self):
         with patch.dict(os.environ, {"RENDER": "true"}, clear=True), self.assertRaises(KeyError):

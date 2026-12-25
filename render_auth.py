@@ -1,10 +1,13 @@
 import asyncio
+import logging
 import os
 from urllib.parse import urlsplit
 
 import jwt
 from mcp.server.auth.provider import AccessToken
 from mcp.server.auth.settings import AuthSettings
+
+logger = logging.getLogger(__name__)
 
 SCOPE = "web:extract"
 
@@ -19,16 +22,26 @@ class OwnerVerifier:
 
     async def verify_token(self, token):
         if len(token) > 16384:
+            logger.warning("mcp_auth rejected reason=token_length")
             return None
         try:
             key = await asyncio.to_thread(self.keys.get_signing_key_from_jwt, token)
             claims = jwt.decode(token, key.key, algorithms=["RS256"], issuer=self.issuer,
                                 audience=self.resource, options={"require": ["exp", "iat", "sub"]})
-        except (jwt.PyJWTError, OSError, ValueError):
+        except (jwt.PyJWTError, OSError, ValueError) as error:
+            # Exception messages can contain claims or key IDs. Log only the category.
+            logger.warning("mcp_auth rejected reason=%s", type(error).__name__)
             return None
         client = claims.get("azp", claims.get("client_id"))
         scope = claims.get("scope", "")
-        if client != self.client or claims["sub"] != self.owner or not isinstance(scope, str):
+        if client != self.client:
+            logger.warning("mcp_auth rejected reason=client")
+            return None
+        if claims["sub"] != self.owner:
+            logger.warning("mcp_auth rejected reason=owner")
+            return None
+        if not isinstance(scope, str):
+            logger.warning("mcp_auth rejected reason=scope_type")
             return None
         return AccessToken(token=token, client_id=client, subject=self.owner,
                            scopes=scope.split(), expires_at=claims["exp"],
